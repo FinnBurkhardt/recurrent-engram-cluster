@@ -19,6 +19,11 @@ MODEL_ARGS = ("cue_drive", "width", "threshold", "plateau", "axon_gain", "spine_
               "pulse_s", "period_s", "tau_ca_s", "dendritic_cue_drive", "protocol")
 
 
+MECHANISM_DEFAULTS = dict(stabilization=0, stability_tau_s=30, spine_budget=0,
+                          overlap_percent=0, inter_block_recovery_s=0, post_b_recovery_s=0)
+SEQUENTIAL = ("sequential", "sequential_a_only", "sequential_rest")
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -49,6 +54,13 @@ def prepare(config, run):
             if e*p % 100:
                 raise ValueError("Cohort percentage gives a noninteger size")
             conditions.append(dict(baseline, name=f"e{e}_cue{p:02}", excitatory=e, cohort=e*p//100))
+    if "variants" in raw or "overlap_percentages" in raw:
+        conditions = [
+            dict(condition, **variant, overlap_percent=overlap,
+                 name=f"{condition['name']}_{variant_name}_overlap{overlap:02}")
+            for condition in conditions for variant_name, variant in raw["variants"].items()
+            for overlap in raw["overlap_percentages"]
+        ]
     conditions += [dict(baseline, **item) for item in raw["additional_conditions"]]
     tasks, topologies, names = [], {}, set()
     for c in conditions:
@@ -61,8 +73,25 @@ def prepare(config, run):
         c["inhibitory"] = e//4
         if c["pulses"] < 2 or c["pulses"] % 2 or c["recovery_s"] < 20:
             raise ValueError(f"Invalid training schedule in {c['name']}")
-        if c["protocol"] not in ("train", "rest") or not 1 <= c["pulse_s"] < c["period_s"]:
+        sequential = c["protocol"] in SEQUENTIAL
+        if c["protocol"] not in ("train", "rest", *SEQUENTIAL) or not 1 <= c["pulse_s"] < c["period_s"]:
             raise ValueError(f"Invalid cue protocol in {c['name']}")
+        if sequential or any(key in c for key in MECHANISM_DEFAULTS):
+            for key, default in MECHANISM_DEFAULTS.items():
+                c.setdefault(key, default)
+            overlap = c["overlap_percent"]
+            budget = c["spine_budget"]
+            if (not isinstance(overlap, int) or not 0 <= overlap < 100
+                    or overlap*g % 100 or g*(100-overlap)//100 < 2):
+                raise ValueError(f"Invalid overlap in {c['name']}")
+            if (budget != int(budget) or (budget != 0 and budget < 120)
+                    or not 0 <= c["stabilization"] <= 100 or not c["stability_tau_s"] > 0):
+                raise ValueError(f"Invalid plasticity parameters in {c['name']}")
+            recoveries = (c["inter_block_recovery_s"], c["post_b_recovery_s"])
+            if any(not isinstance(value, int) for value in recoveries) or (
+                    sequential and min(recoveries) < 20) or (
+                    not sequential and (overlap or any(recoveries))):
+                raise ValueError(f"Invalid recovery schedule in {c['name']}")
         topologies.setdefault(build_name(c), len(topologies))
         c["first_seed"] = start + 1000*topologies[build_name(c)]
         c["n"] = count
@@ -136,9 +165,12 @@ def completed(target, task):
                 for name,expected in known["files"].items()))
 
 
-def check_rows(rows,task):
+def check_rows(rows,task,condition):
+    stages = ("baseline", "recovered")
+    if condition["protocol"] in SEQUENTIAL:
+        stages += ("before_B", "after_B")
     expected={(s,mode,stage) for s in range(task["first_seed"],task["first_seed"]+task["n"])
-              for mode in ("local","pooled") for stage in ("baseline","recovered")}
+              for mode in ("local","pooled") for stage in stages}
     actual={(int(row["seed"]),row["mode"],row["stage"]) for row in rows}
     if expected!=actual or len(rows)!=len(expected):
         raise ValueError(f"Incomplete or duplicated summary in shard {task['index']}")
@@ -165,10 +197,12 @@ def run_task(run,index,cpus):
             temp=Path(tmp)
             args=[task["n"],task["first_seed"],c["pulses"],c["recovery_s"],str(temp)]
             args.extend(c[k] for k in MODEL_ARGS)
+            if any(key in c for key in MECHANISM_DEFAULTS):
+                args.extend(c.get(key, default) for key, default in MECHANISM_DEFAULTS.items())
             env=dict(os.environ,OMP_NUM_THREADS=str(max(1,min(cpus,task["n"]))))
             subprocess.run([str(binary),*(str(x) for x in args)],env=env,check=True)
             with (temp/"runs.csv").open() as stream:
-                check_rows(list(csv.DictReader(stream)),task)
+                check_rows(list(csv.DictReader(stream)),task,c)
             files={name:digest(temp/name) for name in ("config.txt","runs.csv","trace.csv","branch_probes.csv")}
             (temp/"success.json").write_text(json.dumps(dict(task=task,files=files,
                          binary_sha256=info["binary_sha256"]),indent=2)+"\n")
@@ -212,12 +246,12 @@ def collect(run):
                             if out.tell()==0:
                                 writer.writeheader()
                             if data is not None:
-                                check_rows(data,task)
+                                check_rows(data,task,c)
                                 writer.writerows(data)
                                 rows.extend(data)
                             else:
                                 writer.writerows(reader)
-            check_rows(rows,dict(index=name,first_seed=c["first_seed"],n=c["n"]))
+            check_rows(rows,dict(index=name,first_seed=c["first_seed"],n=c["n"]),c)
             metadata={k:v for k,v in c.items() if k not in ("name","n")}
             metadata.update(seeds=c["n"],contacts_per_branch=60)
             (dest/"config.txt").write_text(" ".join(f"{k}={v}" for k,v in metadata.items())+"\n")

@@ -96,3 +96,83 @@ The output `opposite_winners.csv` gives fractions and pointwise 95% confidence i
 New probe files also record each neuron's original branch contact counts, plus the signed A/B responses from two balanced versions of the same network. The first moves the minimum number of randomly chosen contacts from the fuller branch to the other. The second uses the same randomized input order as the existing shuffle and divides it between branches as evenly as possible. An odd total leaves a one-contact difference, with the extra contact on the originally fuller branch. Both controls verify every source–target contact count and run the same frozen probes as the original and the existing shuffle.
 
 Run `python3 analysis/equalized_branches.py PATH_TO_CONDITION` on a newly generated condition directory containing `config.txt` and `branch_probes.csv`. This writes a figure and `equalization_summary.csv` with paired network-seed estimates for winner fractions, average branch preference across cues, cue modulation, and how often the fuller branch wins both cues. In the CSV, a threshold of −1 marks a continuous measure with no winner threshold.
+
+## Sequential learning with overlapping engrams
+
+`configs/sequential.json` runs four structural rules with both local and
+pooled calcium. The M labels describe the local runs. Each pooled run uses the
+same mechanism settings and initial network as its local counterpart.
+
+| Rule | Stabilization | Shared spine capacity |
+| --- | --- | --- |
+| M1 | Off | Uncapped |
+| M2 | On | Uncapped |
+| M3 | Off | 120 spines per neuron |
+| M4 | On | 120 spines per neuron |
+
+M2 and M4 track an exponentially filtered product of presynaptic rate and
+local calcium elevations on each contact. Both elevations are relative to
+the resting value of 1, divided by 0.25 and clipped to [0, 1]. New contacts
+start with zero stability. When homeostasis removes an occupied spine, the
+contact is sampled with weight `exp(-stabilization * stability)`. Removing
+a presynaptic bouton can still remove a stabilized contact. In the pooled
+control the stabilization rule also uses pooled calcium. The pilot values
+are `stabilization=8` and `stability_tau_s=30`, in model seconds.
+
+M3 and M4 proportionally scale down the two branches' spine capacity whenever
+their sum exceeds `spine_budget`. The cap applies to occupied and vacant
+spines combined. It allows unequal branch capacities and permits the total
+to fall below the cap. The default of 120 is the initial total.
+
+Each equally sized engram has 80 neurons in the supplied pilot.
+Overlap denotes the percentage of each engram shared by A and B. The plan
+sweeps 0%, 10%, 25%, 50%, and 75% and includes time-matched A-only controls
+for all four rules at 25%, plus an M1 no-training control at 25%. All
+conditions at this topology use the same seeds.
+
+- `baseline` follows a 40 s activity settling period with frozen wiring.
+- `before_B` follows four A pulses and the between-block recovery.
+- `after_B` follows four B pulses and the initial post-B recovery.
+- `recovered` follows the extra recovery.
+- Each pulse occupies the beginning of a 70 s period. The extra recovery
+  durations in the pilot are 100 s between blocks, 20 s before `after_B`,
+  and a further 100 s before `recovered`. Recovery retains plasticity.
+  All measurements use copied networks with frozen wiring.
+
+Full probes directly stimulate the entire cued engram. Partial probes
+directly stimulate half of the cue-exclusive group, rounded down.
+`recall_A_hz` and `recall_B_hz` measure the response difference between
+the held-out cue-exclusive group and a matching part of the other exclusive
+group, relative to a no-cue probe. A/B contact densities and A/B rate columns
+also use exclusive cells. `branch_probes.csv` tracks individual neurons
+across checkpoints. Group codes are A-exclusive (0), B-exclusive (1),
+background (2), and shared (3). All four branch placements are available
+at each checkpoint, including the two balanced placements.
+
+The branch perturbation compares two partial-cue probes with matching
+noise. In shared neurons with an absolute full-cue branch difference above
+0.001, one probe clamps the cue-preferred branch's somatic contribution to
+its resting value, and the other clamps the opposite branch's contribution.
+Positive `preferred_silencing_cost_*_hz` means recall selectivity dropped
+further when silencing preferred branches. A value of zero at 0% overlap
+corresponds to no targeted branches.
+
+Prepare and submit from the repository root on the cluster.
+
+```bash
+python3 cluster/sweep.py prepare runs/sequential-pilot --config configs/sequential.json
+bash cluster/submit.sh runs/sequential-pilot
+```
+
+Once all shards finish, collect and summarize.
+
+```bash
+python3 cluster/sweep.py collect runs/sequential-pilot
+python3 analysis/sequential.py runs/sequential-pilot/collected > sequential-by-seed.csv
+```
+
+The summary tracks newly acquired opposite branch preferences and their
+persistence through recovery for each placement, cell group and seed.
+It also records the change in A recall after B learning, with paired
+A-only corrections where the campaign includes a matched control. Use
+seeds as the unit of replication for comparisons.
