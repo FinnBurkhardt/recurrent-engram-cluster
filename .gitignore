@@ -1,0 +1,5 @@
+/build/
+/runs/
+/reports/
+__pycache__/
+*.pyc
