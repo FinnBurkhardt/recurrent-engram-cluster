@@ -133,17 +133,60 @@ struct Graph {
         }
     }
 
-    Graph shuffled(mt19937& rng) const {
+    Graph shuffled(mt19937& rng, bool balance_counts = false) const {
         Graph g;
         vector<int> pool;
         for(int i=0;i<E;i++) {
+            size_t left_count=sources[2*i].size();
             pool=sources[2*i];
             pool.insert(pool.end(),sources[2*i+1].begin(),sources[2*i+1].end());
             shuffle(pool.begin(),pool.end(),rng);
+            if(balance_counts) {
+                size_t half=pool.size()/2;
+                left_count=half+(pool.size()%2 && left_count>half);
+            }
             for(size_t j=0;j<pool.size();j++)
-                g.add(pool[j],2*i+int(j>=sources[2*i].size()));
+                g.add(pool[j],2*i+int(j>=left_count));
         }
         return g;
+    }
+
+    Graph equalized(mt19937& rng) const {
+        Graph g;
+        for(int i=0;i<E;i++) {
+            int heavy=2*i+(sources[2*i+1].size()>sources[2*i].size());
+            int light=heavy^1;
+            size_t moves=(sources[heavy].size()-sources[light].size())/2;
+            auto donors=sources[heavy];
+            // Sample only the contacts that have to move.
+            for(size_t j=0;j<moves;j++) {
+                size_t chosen=j+draw(rng,donors.size()-j);
+                swap(donors[j],donors[chosen]);
+                g.add(donors[j],light);
+            }
+            for(size_t j=moves;j<donors.size();j++) g.add(donors[j],heavy);
+            for(int source:sources[light]) g.add(source,light);
+        }
+        return g;
+    }
+
+    void validate_probe_graph(const Graph& original, bool balanced) const {
+        for(int i=0;i<E;i++) {
+            vector<int> contacts, reference;
+            for(int branch:{2*i,2*i+1}) {
+                const auto& current=sources[branch];
+                const auto& previous=original.sources[branch];
+                if(!balanced && current.size()!=previous.size())
+                    throw runtime_error("Shuffle changed branch occupancy");
+                contacts.insert(contacts.end(),current.begin(),current.end());
+                reference.insert(reference.end(),previous.begin(),previous.end());
+            }
+            if(balanced && abs(int(sources[2*i].size())-int(sources[2*i+1].size()))>1)
+                throw runtime_error("Contact counts could not be balanced");
+            sort(contacts.begin(),contacts.end());
+            sort(reference.begin(),reference.end());
+            if(contacts!=reference) throw runtime_error("Probe changed neuron-to-neuron contacts");
+        }
     }
 
     void validate(const array<int,E>& ax,const array<int,branches>& den) const {
@@ -356,18 +399,11 @@ void emit(ostream& os,ostream& signed_probes,int seed,bool pooled,const string& 
     auto p=probe(c);
     // Average several structural nulls. The first is also probed functionally.
     double null=0, null_bg=0;
-    Probe shuffled;
+    Probe shuffled, equalized_shuffle;
+    auto first_shuffle_rng=shuffle_rng;
     for(int k=0;k<8;k++) {
         auto g=c.graph.shuffled(shuffle_rng);
-        for(int i=0;i<E;i++) {
-            vector<int> a=g.sources[2*i], b=c.graph.sources[2*i];
-            if(a.size()!=b.size() || g.sources[2*i+1].size()!=c.graph.sources[2*i+1].size())
-                throw runtime_error("Shuffle changed branch occupancy");
-            a.insert(a.end(),g.sources[2*i+1].begin(),g.sources[2*i+1].end());
-            b.insert(b.end(),c.graph.sources[2*i+1].begin(),c.graph.sources[2*i+1].end());
-            sort(a.begin(),a.end()); sort(b.begin(),b.end());
-            if(a!=b) throw runtime_error("Shuffle changed neuron-to-neuron contacts");
-        }
+        g.validate_probe_graph(c.graph,false);
         null+=anatomy(g).sep/8;
         null_bg+=anatomy(g,true).sep/8;
         if(!k) {
@@ -376,10 +412,26 @@ void emit(ostream& os,ostream& signed_probes,int seed,bool pooled,const string& 
             shuffled=probe(move(copy));
         }
     }
+    auto balanced_shuffle=c.graph.shuffled(first_shuffle_rng,true);
+    balanced_shuffle.validate_probe_graph(c.graph,true);
+    Network copy=c;
+    copy.graph=move(balanced_shuffle);
+    equalized_shuffle=probe(move(copy));
+
+    // A separate RNG preserves previously recorded shuffle draws.
+    mt19937 equalize_rng(seed+4000000+(stage=="recovered"));
+    auto balanced=c.graph.equalized(equalize_rng);
+    balanced.validate_probe_graph(c.graph,true);
+    Network equalized_network=c;
+    equalized_network.graph=move(balanced);
+    auto equalized=probe(move(equalized_network));
     for(int i=0;i<E;i++) {
         signed_probes<<seed<<','<<(pooled?"pooled":"local")<<','<<stage<<','<<i<<','
                      <<group(i)<<','<<p.differences[i][0]<<','<<p.differences[i][1]<<','
-                     <<shuffled.differences[i][0]<<','<<shuffled.differences[i][1]<<'\n';
+                     <<shuffled.differences[i][0]<<','<<shuffled.differences[i][1]<<','
+                     <<c.graph.sources[2*i].size()<<','<<c.graph.sources[2*i+1].size()<<','
+                     <<equalized.differences[i][0]<<','<<equalized.differences[i][1]<<','
+                     <<equalized_shuffle.differences[i][0]<<','<<equalized_shuffle.differences[i][1]<<'\n';
     }
     os<<seed<<','<<(pooled?"pooled":"local")<<','<<stage<<','<<s.sep<<','<<null<<','
       <<bg.sep<<','<<null_bg<<','<<s.majority<<','<<s.density<<','<<s.degree<<','
@@ -480,6 +532,8 @@ int main(int argc,char** argv) {
              "contacts_A,contacts_B,valid,probe_select,shuffle_probe,bg_probe,bg_shuffle_probe,"
              "recall_hz,shuffle_recall_hz,A_hz,B_hz,G_hz,I_hz,ca_mae,ca_mean,formed,lost,blocked,within_A,within_B,B_to_A,A_to_B\n";
     trace<<"seed,mode,time,cue,A_hz,B_hz,G_hz,I_hz,ca_mae,ca_mean,degree,density_ratio,separation,formed,lost\n";
-    probes<<"seed,mode,stage,neuron,group,d_A,d_B,shuffle_d_A,shuffle_d_B\n";
+    probes<<"seed,mode,stage,neuron,group,d_A,d_B,shuffle_d_A,shuffle_d_B,"
+            "n_branch_1,n_branch_2,equalized_d_A,equalized_d_B,"
+            "equalized_shuffle_d_A,equalized_shuffle_d_B\n";
     for(auto& pair:outputs) for(auto& x:pair) { results<<x.summary; trace<<x.trace; probes<<x.probes; }
 }

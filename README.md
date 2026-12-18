@@ -90,3 +90,9 @@ python3 analysis/opposite_winners.py runs/campaign-signed/collected
 ```
 
 The output `opposite_winners.csv` gives fractions and pointwise 95% confidence intervals across network seeds. Both cue differences must exceed the specified absolute threshold and have opposite signs. The denominator includes all excitatory neurons, including ties and weak responses. Default thresholds are 0, 0.001 and 0.005 in normalized branch-output units. Use repeatable `--threshold` arguments to specify alternatives. The table includes all four controller and placement combinations, the paired differences, and the difference between the two shuffle effects.
+
+## Branch contact equalization
+
+New probe files also record each neuron's original branch contact counts, plus the signed A/B responses from two balanced versions of the same network. The first moves the minimum number of randomly chosen contacts from the fuller branch to the other. The second uses the same randomized input order as the existing shuffle and divides it between branches as evenly as possible. An odd total leaves a one-contact difference, with the extra contact on the originally fuller branch. Both controls verify every source–target contact count and run the same frozen probes as the original and the existing shuffle.
+
+Run `python3 analysis/equalized_branches.py PATH_TO_CONDITION` on a newly generated condition directory containing `config.txt` and `branch_probes.csv`. This writes a figure and `equalization_summary.csv` with paired network-seed estimates for winner fractions, average branch preference across cues, cue modulation, and how often the fuller branch wins both cues. In the CSV, a threshold of −1 marks a continuous measure with no winner threshold.
