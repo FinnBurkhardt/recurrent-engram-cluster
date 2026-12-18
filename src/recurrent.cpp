@@ -30,6 +30,8 @@ struct Config {
     double dc=.40, width=.006, threshold=1.04, plateau=.16, dendritic_cue=0.;
     double axon_gain=7, spine_gain=5, tau=1;
     int pulse=P::pulse, interval=P::interval;
+    bool plateau_learning=false, extended_probes=false;
+    double heterosynaptic=0., branch_competition=0.;
     double stabilization=0., stability_tau=30., spine_budget=0.;
     int overlap=0, inter_block_recovery=0, post_b_recovery=0;
     bool sequential=false;
@@ -295,14 +297,22 @@ struct Network {
         return x+extra[j]+(f-j)*(extra[j+1]-extra[j]);
     }
 
+    double plateau_gate(double voltage) const {
+        return sigmoid((voltage-cfg.threshold)/cfg.width);
+    }
+
     void step(int cue=-1,bool partial=false,const vector<int>* silenced=nullptr) {
         double im=accumulate(inhibitory.begin(),inhibitory.end(),0.)/I;
+        auto previous_v=v;
+        const double rest_gate=cfg.branch_competition>0.?plateau_gate(1.):0.;
         for(int b=0;b<branches;b++) {
             double sum=0.;
             for(int src:graph.sources[b]) sum+=rate[src];
             int target=b/2;
             bool driven=cfg.presented(target,cue,partial);
             double drive=sum/K+(driven?cfg.dendritic_cue:0.);
+            if(cfg.branch_competition>0.)
+                drive-=cfg.branch_competition*max(0.,plateau_gate(previous_v[b^1])-rest_gate);
             v[b]+=av*(drive-v[b]);
             branch_output[b]=transfer(v[b]);
             ca[b]+=ac*(branch_output[b]-ca[b]);
@@ -341,9 +351,14 @@ struct Network {
             spine[b]=max(0.,spine[b]+dt*update*cfg.spine_gain*(1-sensor));
             if(cfg.stabilization>0.) {
                 double local_activity=clamp((sensor-1.)/.25,0.,1.);
+                double gate=0.;
+                if(cfg.plateau_learning)
+                    gate=pooled?(plateau_gate(v[b&~1])+plateau_gate(v[(b&~1)+1]))/2:plateau_gate(v[b]);
                 for(int id:graph.in[b]) {
                     auto& edge=graph.edges[id];
-                    double coactivity=clamp((rate[edge.source]-1.)/.25,0.,1.)*local_activity;
+                    double active=clamp((rate[edge.source]-1.)/.25,0.,1.);
+                    double coactivity=cfg.plateau_learning?
+                        gate*(active-cfg.heterosynaptic*(1-active)):active*local_activity;
                     edge.stability+=stability_alpha*(coactivity-edge.stability);
                 }
             }
@@ -525,7 +540,7 @@ void emit(ostream& os,ostream& signed_probes,int seed,bool pooled,const string& 
     balanced_shuffle.validate_probe_graph(c.graph,true);
     Network copy=c;
     copy.graph=move(balanced_shuffle);
-    equalized_shuffle=probe(move(copy));
+    equalized_shuffle=probe(copy);
 
     // A separate RNG preserves previously recorded shuffle draws.
     mt19937 equalize_rng(seed+4000000+(stage=="recovered"));
@@ -533,14 +548,24 @@ void emit(ostream& os,ostream& signed_probes,int seed,bool pooled,const string& 
     balanced.validate_probe_graph(c.graph,true);
     Network equalized_network=c;
     equalized_network.graph=move(balanced);
-    auto equalized=probe(move(equalized_network));
+    auto equalized=probe(equalized_network);
     for(int i=0;i<E;i++) {
         signed_probes<<seed<<','<<(pooled?"pooled":"local")<<','<<stage<<','<<i<<','
                      <<c.cfg.group(i)<<','<<p.differences[i][0]<<','<<p.differences[i][1]<<','
                      <<shuffled.differences[i][0]<<','<<shuffled.differences[i][1]<<','
                      <<c.graph.sources[2*i].size()<<','<<c.graph.sources[2*i+1].size()<<','
                      <<equalized.differences[i][0]<<','<<equalized.differences[i][1]<<','
-                     <<equalized_shuffle.differences[i][0]<<','<<equalized_shuffle.differences[i][1]<<'\n';
+                     <<equalized_shuffle.differences[i][0]<<','<<equalized_shuffle.differences[i][1];
+        if(c.cfg.extended_probes) for(const Graph* graph:{&c.graph,static_cast<const Graph*>(&equalized_network.graph),static_cast<const Graph*>(&copy.graph)})
+            for(int branch:{2*i,2*i+1}) {
+                int counts[2]{};
+                for(int source:graph->sources[branch]) {
+                    int group=c.cfg.group(source);
+                    if(group<2) ++counts[group];
+                }
+                signed_probes<<','<<counts[0]<<','<<counts[1];
+            }
+        signed_probes<<'\n';
     }
     os<<seed<<','<<(pooled?"pooled":"local")<<','<<stage<<','<<s.sep<<','<<null<<','
       <<bg.sep<<','<<null_bg<<','<<s.majority<<','<<s.density<<','<<s.degree<<','
@@ -617,10 +642,10 @@ Output run(int seed,const Network& baseline,const Activity& pre,bool pooled,int 
 
 int main(int argc,char** argv) {
     using namespace recurrent;
-    if(argc!=6 && argc!=12 && argc!=15 && argc!=16 && argc!=17 && argc!=23) {
+    if(argc!=6 && argc!=12 && argc!=15 && argc!=16 && argc!=17 && argc!=23 && argc!=26) {
         cerr<<"Usage: recurrent seeds first_seed pulses recovery_seconds output_dir"
               " [cue_drive width threshold plateau axon_gain spine_gain [pulse_s period_s tau_ca_s [dendritic_cue_drive [protocol]]]]"
-              " [stabilization stability_tau_s spine_budget overlap_percent inter_block_recovery_s post_b_recovery_s]\n";
+              " [stabilization stability_tau_s spine_budget overlap_percent inter_block_recovery_s post_b_recovery_s [plateau_learning heterosynaptic branch_competition]]\n";
         return 1;
     }
     int n=stoi(argv[1]), first=stoi(argv[2]), pulses=stoi(argv[3]), recovery=stoi(argv[4]);
@@ -638,11 +663,22 @@ int main(int argc,char** argv) {
     p.sequential=protocol=="sequential" || protocol=="sequential_a_only" || protocol=="sequential_rest";
     if(!p.sequential && protocol!="train" && protocol!="rest") return 1;
     int overlap_percent=0;
-    if(argc==23) {
+    if(argc>=23) {
         p.stabilization=stod(argv[17]); p.stability_tau=stod(argv[18]); p.spine_budget=stod(argv[19]);
         overlap_percent=stoi(argv[20]);
         p.inter_block_recovery=stoi(argv[21]); p.post_b_recovery=stoi(argv[22]);
     }
+    if(argc==26) {
+        string plateau_learning=argv[23];
+        if(plateau_learning!="0" && plateau_learning!="1") return 1;
+        p.plateau_learning=plateau_learning=="1";
+        p.heterosynaptic=stod(argv[24]);
+        p.branch_competition=stod(argv[25]);
+        p.extended_probes=true;
+    }
+    if(!isfinite(p.heterosynaptic) || p.heterosynaptic<0 || p.heterosynaptic>2 ||
+       !isfinite(p.branch_competition) || p.branch_competition<0 ||
+       (!p.plateau_learning && (p.heterosynaptic || p.branch_competition))) return 1;
     if(!isfinite(p.stabilization) || p.stabilization<0 || p.stabilization>100 ||
        !isfinite(p.stability_tau) || p.stability_tau<=0 ||
        !isfinite(p.spine_budget) || round(p.spine_budget)!=p.spine_budget ||
@@ -679,10 +715,13 @@ int main(int argc,char** argv) {
           <<" protocol="<<protocol<<" recovery_s="<<recovery<<" dt_s="<<dt<<" cue_drive="<<p.dc
           <<" dendritic_cue_drive="<<p.dendritic_cue<<" width="<<p.width<<" threshold="<<p.threshold<<" plateau="<<p.plateau
           <<" pulse_s="<<p.pulse<<" period_s="<<p.interval<<" axon_gain="<<p.axon_gain<<" spine_gain="<<p.spine_gain<<" tau_ca_s="<<p.tau;
-    if(argc==23)
+    if(argc>=23)
         config<<" stabilization="<<p.stabilization<<" stability_tau_s="<<p.stability_tau
               <<" spine_budget="<<p.spine_budget<<" overlap_percent="<<overlap_percent
               <<" inter_block_recovery_s="<<p.inter_block_recovery<<" post_b_recovery_s="<<p.post_b_recovery;
+    if(p.extended_probes)
+        config<<" plateau_learning="<<p.plateau_learning<<" heterosynaptic="<<p.heterosynaptic
+              <<" branch_competition="<<p.branch_competition;
     config<<'\n';
     results<<"seed,mode,stage,separation,shuffle_sep,bg_sep,bg_shuffle_sep,opposite,density_ratio,degree,"
              "contacts_A,contacts_B,valid,probe_select,shuffle_probe,bg_probe,bg_shuffle_probe,"
@@ -695,6 +734,9 @@ int main(int argc,char** argv) {
     trace<<"seed,mode,time,cue,A_hz,B_hz,G_hz,I_hz,ca_mae,ca_mean,degree,density_ratio,separation,formed,lost\n";
     probes<<"seed,mode,stage,neuron,group,d_A,d_B,shuffle_d_A,shuffle_d_B,"
             "n_branch_1,n_branch_2,equalized_d_A,equalized_d_B,"
-            "equalized_shuffle_d_A,equalized_shuffle_d_B\n";
+            "equalized_shuffle_d_A,equalized_shuffle_d_B";
+    if(p.extended_probes) probes<<",A1,B1,A2,B2,balanced_A1,balanced_B1,balanced_A2,balanced_B2,"
+                                 "balanced_shuffle_A1,balanced_shuffle_B1,balanced_shuffle_A2,balanced_shuffle_B2";
+    probes<<'\n';
     for(auto& pair:outputs) for(auto& x:pair) { results<<x.summary; trace<<x.trace; probes<<x.probes; }
 }

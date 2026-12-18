@@ -21,6 +21,7 @@ MODEL_ARGS = ("cue_drive", "width", "threshold", "plateau", "axon_gain", "spine_
 
 MECHANISM_DEFAULTS = dict(stabilization=0, stability_tau_s=30, spine_budget=0,
                           overlap_percent=0, inter_block_recovery_s=0, post_b_recovery_s=0)
+PLATEAU_DEFAULTS = dict(plateau_learning=0, heterosynaptic=0, branch_competition=0)
 SEQUENTIAL = ("sequential", "sequential_a_only", "sequential_rest")
 
 
@@ -76,7 +77,15 @@ def prepare(config, run):
         sequential = c["protocol"] in SEQUENTIAL
         if c["protocol"] not in ("train", "rest", *SEQUENTIAL) or not 1 <= c["pulse_s"] < c["period_s"]:
             raise ValueError(f"Invalid cue protocol in {c['name']}")
-        if sequential or any(key in c for key in MECHANISM_DEFAULTS):
+        if any(key in c for key in PLATEAU_DEFAULTS):
+            for key, default in PLATEAU_DEFAULTS.items():
+                c.setdefault(key, default)
+            if (type(c["plateau_learning"]) is not int or c["plateau_learning"] not in (0, 1)
+                    or not 0 <= c["heterosynaptic"] <= 2
+                    or not 0 <= c["branch_competition"] < float("inf")
+                    or (not c["plateau_learning"] and (c["heterosynaptic"] or c["branch_competition"]))):
+                raise ValueError(f"Invalid plateau parameters in {c['name']}")
+        if sequential or any(key in c for key in (*MECHANISM_DEFAULTS, *PLATEAU_DEFAULTS)):
             for key, default in MECHANISM_DEFAULTS.items():
                 c.setdefault(key, default)
             overlap = c["overlap_percent"]
@@ -199,6 +208,8 @@ def run_task(run,index,cpus):
             args.extend(c[k] for k in MODEL_ARGS)
             if any(key in c for key in MECHANISM_DEFAULTS):
                 args.extend(c.get(key, default) for key, default in MECHANISM_DEFAULTS.items())
+            if any(key in c for key in PLATEAU_DEFAULTS):
+                args.extend(c.get(key, default) for key, default in PLATEAU_DEFAULTS.items())
             env=dict(os.environ,OMP_NUM_THREADS=str(max(1,min(cpus,task["n"]))))
             subprocess.run([str(binary),*(str(x) for x in args)],env=env,check=True)
             with (temp/"runs.csv").open() as stream:

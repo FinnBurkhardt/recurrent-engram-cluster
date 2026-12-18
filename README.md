@@ -176,3 +176,30 @@ persistence through recovery for each placement, cell group and seed.
 It also records the change in A recall after B learning, with paired
 A-only corrections where the campaign includes a matched control. Use
 seeds as the unit of replication for comparisons.
+
+## Sequential plateau campaign
+
+Use `configs/sequential_plateau.json` for the 800E/200I transfer experiment.
+Each model uses the same protocol and initial seeds as the others. The plan
+crosses five model variants (M4, M5, M6 and two M7 competition strengths) with
+0%, 10%, 25%, 50% and 75% overlap. Each variant has a time-matched A-only arm
+at 25%. Local and pooled plasticity run on each seed.
+
+M5 replaces the calcium term in contact stabilization with the branch's
+sigmoid plateau activation. M6 adds an inactive-contact penalty during
+plateau activation. M7 also subtracts a fraction of the other branch's
+plateau activation above rest from branch input, using both branches'
+voltages from the previous integration step. The pooled control averages
+the two plateau gates for plasticity and uses the same branch dynamics.
+The depression gain is 2. M7 tests competition gains of 0.08 and 0.16.
+The activation threshold and cue drive retain the recurrent pilot values.
+The new competition gains are experimental parameters.
+
+The signed probes include per-branch counts from A-only and B-only
+presynaptic neurons for the original, equalized and equalized-shuffled
+graphs. The sequential analysis scores structural segregation only for
+neurons with contacts from both exclusive ensembles. Compare the
+equalized arrangement with its shuffle within the same seed and cell
+group. Use the same comparison for the opposite-winner fraction after
+recovery. Preferred-branch silencing costs and A-only-adjusted recall
+loss are recorded alongside these outcomes.

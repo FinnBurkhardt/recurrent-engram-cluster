@@ -1,0 +1,104 @@
+{
+  "seed_base": 24000,
+  "seeds_per_condition": 16,
+  "seeds_per_shard": 2,
+  "baseline": {
+    "pulses": 8,
+    "recovery_s": 100,
+    "protocol": "sequential",
+    "cue_drive": 0.06,
+    "width": 0.006,
+    "threshold": 1.035,
+    "plateau": 0.13,
+    "axon_gain": 7,
+    "spine_gain": 5,
+    "pulse_s": 12,
+    "period_s": 70,
+    "tau_ca_s": 3,
+    "dendritic_cue_drive": 0.12,
+    "inter_block_recovery_s": 100,
+    "post_b_recovery_s": 20,
+    "stabilization": 8,
+    "spine_budget": 120,
+    "plateau_learning": 0
+  },
+  "population_sizes": [
+    800
+  ],
+  "cohort_percentages": [
+    10
+  ],
+  "overlap_percentages": [
+    0,
+    10,
+    25,
+    50,
+    75
+  ],
+  "variants": {
+    "m4": {},
+    "m5": {
+      "plateau_learning": 1
+    },
+    "m6": {
+      "plateau_learning": 1,
+      "heterosynaptic": 2
+    },
+    "m7": {
+      "plateau_learning": 1,
+      "heterosynaptic": 2,
+      "branch_competition": 0.16
+    },
+    "m7_moderate": {
+      "plateau_learning": 1,
+      "heterosynaptic": 2,
+      "branch_competition": 0.08
+    }
+  },
+  "additional_conditions": [
+    {
+      "name": "e800_cue10_m4_a_only_overlap25",
+      "excitatory": 800,
+      "cohort": 80,
+      "overlap_percent": 25,
+      "protocol": "sequential_a_only"
+    },
+    {
+      "plateau_learning": 1,
+      "name": "e800_cue10_m5_a_only_overlap25",
+      "excitatory": 800,
+      "cohort": 80,
+      "overlap_percent": 25,
+      "protocol": "sequential_a_only"
+    },
+    {
+      "plateau_learning": 1,
+      "heterosynaptic": 2,
+      "name": "e800_cue10_m6_a_only_overlap25",
+      "excitatory": 800,
+      "cohort": 80,
+      "overlap_percent": 25,
+      "protocol": "sequential_a_only"
+    },
+    {
+      "plateau_learning": 1,
+      "heterosynaptic": 2,
+      "branch_competition": 0.16,
+      "name": "e800_cue10_m7_a_only_overlap25",
+      "excitatory": 800,
+      "cohort": 80,
+      "overlap_percent": 25,
+      "protocol": "sequential_a_only"
+    },
+    {
+      "plateau_learning": 1,
+      "heterosynaptic": 2,
+      "branch_competition": 0.08,
+      "name": "e800_cue10_m7_moderate_a_only_overlap25",
+      "excitatory": 800,
+      "cohort": 80,
+      "overlap_percent": 25,
+      "protocol": "sequential_a_only"
+    }
+  ]
+}

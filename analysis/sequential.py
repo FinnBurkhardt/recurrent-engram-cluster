@@ -16,6 +16,8 @@ PLACEMENTS = {
     "equalized_shuffle": "equalized_shuffle_",
 }
 GROUPS = {0: "A_only", 1: "B_only", 2: "background", 3: "shared"}
+STRUCTURAL_PREFIX = {"original": "", "equalized": "balanced_",
+                     "equalized_shuffle": "balanced_shuffle_"}
 STAGES = ("baseline", "before_B", "after_B", "recovered")
 
 
@@ -38,6 +40,7 @@ def load_identities(path, threshold):
         cells[key][row["stage"]] = row
 
     metrics = defaultdict(lambda: [0]*7)
+    structure = defaultdict(list)
     for (seed, mode, _), checkpoints in cells.items():
         group = GROUPS[int(checkpoints["baseline"]["group"])]
         for placement, prefix in PLACEMENTS.items():
@@ -52,7 +55,17 @@ def load_identities(path, threshold):
             counts[4] += bool(recovered)
             counts[5] += not baseline and bool(after_b)
             counts[6] += not baseline and bool(after_b) and recovered == after_b
-    return metrics
+            structural_prefix = STRUCTURAL_PREFIX.get(placement)
+            for stage in STAGES:
+                row = checkpoints[stage]
+                if structural_prefix is None or f"{structural_prefix}A1" not in row:
+                    continue
+                a1, a2, b1, b2 = (int(row[structural_prefix+field])
+                                  for field in ("A1", "A2", "B1", "B2"))
+                if a1+a2 and b1+b2:
+                    structure[seed, mode, group, placement, stage].append(
+                        abs(a1/(a1+a2)-b1/(b1+b2)))
+    return metrics, structure
 
 
 def paired_key(condition):
@@ -83,12 +96,15 @@ def main():
                      "recall_A_before_B_hz", "recall_A_after_B_hz", "recall_A_recovered_hz",
                      "recall_B_recovered_hz", "A_loss_after_B_hz", "A_loss_recovered_hz",
                      "A_loss_after_B_vs_a_only_hz", "A_loss_recovered_vs_a_only_hz",
-                     "preferred_silencing_cost_A_hz", "preferred_silencing_cost_B_hz"))
+                     "preferred_silencing_cost_A_hz", "preferred_silencing_cost_B_hz",
+                     *(f"structural_separation_{stage}" for stage in STAGES),
+                     "structural_neurons_recovered"))
     for c in conditions:
         summary = summaries[c["name"]]
         control = a_only.get(paired_key(c)) if c["protocol"] == "sequential" else None
-        for (seed, mode, group, placement), counts in sorted(load_identities(
-                args.collected/c["name"]/"branch_probes.csv", args.threshold).items()):
+        metrics, structure = load_identities(args.collected/c["name"]/"branch_probes.csv",
+                                             args.threshold)
+        for (seed, mode, group, placement), counts in sorted(metrics.items()):
             before, after, end = [summary[seed, mode, stage] for stage in STAGES[1:]]
             field = f"{PLACEMENTS[placement]}recall_A_hz"
             a_before, a_after, a_end = (float(r[field]) for r in (before, after, end))
@@ -99,10 +115,13 @@ def main():
                 excess = (loss_after-(cb-ca), loss_end-(cb-ce))
             silencing = [end[f"preferred_silencing_cost_{cue}_hz"] if placement == "original" else ""
                          for cue in ("A", "B")]
+            structural = [structure.get((seed, mode, group, placement, stage), []) for stage in STAGES]
             writer.writerow((c["name"], c["protocol"], seed, mode, group, placement, counts[0],
                              *(x/counts[0] for x in counts[1:]), a_before, a_after, a_end,
                              end[f"{PLACEMENTS[placement]}recall_B_hz"], loss_after, loss_end,
-                             *excess, *silencing))
+                             *excess, *silencing,
+                             *(sum(v)/len(v) if v else "" for v in structural),
+                             len(structural[-1]) if structural[-1] else ""))
 
 
 if __name__ == "__main__":
