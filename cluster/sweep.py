@@ -169,7 +169,7 @@ def run_task(run,index,cpus):
             subprocess.run([str(binary),*(str(x) for x in args)],env=env,check=True)
             with (temp/"runs.csv").open() as stream:
                 check_rows(list(csv.DictReader(stream)),task)
-            files={name:digest(temp/name) for name in ("config.txt","runs.csv","trace.csv")}
+            files={name:digest(temp/name) for name in ("config.txt","runs.csv","trace.csv","branch_probes.csv")}
             (temp/"success.json").write_text(json.dumps(dict(task=task,files=files,
                          binary_sha256=info["binary_sha256"]),indent=2)+"\n")
             # Move the fully verified directory atomically before temporary cleanup.
@@ -199,7 +199,11 @@ def collect(run):
                 if task["condition"]!=name:
                     continue
                 target=target_for(run,task)
-                for table in ("runs.csv","trace.csv"):
+                for table in ("runs.csv","trace.csv","branch_probes.csv"):
+                    if table not in json.loads((target/"success.json").read_text())["files"]:
+                        if table=="branch_probes.csv":
+                            continue
+                        raise ValueError(f"Missing {table} in shard {task['index']}")
                     with (target/table).open() as stream:
                         reader=csv.DictReader(stream)
                         data=list(reader) if table=="runs.csv" else None

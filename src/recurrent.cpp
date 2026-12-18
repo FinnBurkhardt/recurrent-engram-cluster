@@ -310,6 +310,7 @@ struct Activity {
 };
 
 struct Probe {
+    vector<array<double,2>> differences = vector<array<double,2>>(E);
     double recall=0, selectivity=0, background_selectivity=0;
 };
 
@@ -341,6 +342,7 @@ Probe probe(Network c) {
     }
     for(int j=0;j<branches;j+=2) {
         // Cue-by-branch interaction removes a response shared by both branches.
+        out.differences[j/2]={a[j]-a[j+1],b[j]-b[j+1]};
         double contrast=abs((a[j]-b[j])-(a[j+1]-b[j+1]))/2;
         out.selectivity+=contrast/E;
         if(group(j/2)==2) out.background_selectivity+=contrast/(E-2*cohort);
@@ -348,7 +350,7 @@ Probe probe(Network c) {
     return out;
 }
 
-void emit(ostream& os,int seed,bool pooled,const string& stage,const Network& c,
+void emit(ostream& os,ostream& signed_probes,int seed,bool pooled,const string& stage,const Network& c,
           const Activity& act,int samples,mt19937& shuffle_rng) {
     auto s=anatomy(c.graph), bg=anatomy(c.graph,true);
     auto p=probe(c);
@@ -374,6 +376,11 @@ void emit(ostream& os,int seed,bool pooled,const string& stage,const Network& c,
             shuffled=probe(move(copy));
         }
     }
+    for(int i=0;i<E;i++) {
+        signed_probes<<seed<<','<<(pooled?"pooled":"local")<<','<<stage<<','<<i<<','
+                     <<group(i)<<','<<p.differences[i][0]<<','<<p.differences[i][1]<<','
+                     <<shuffled.differences[i][0]<<','<<shuffled.differences[i][1]<<'\n';
+    }
     os<<seed<<','<<(pooled?"pooled":"local")<<','<<stage<<','<<s.sep<<','<<null<<','
       <<bg.sep<<','<<null_bg<<','<<s.majority<<','<<s.density<<','<<s.degree<<','
       <<s.contacts_A<<','<<s.contacts_B<<','<<s.valid<<','<<p.selectivity<<','
@@ -385,15 +392,16 @@ void emit(ostream& os,int seed,bool pooled,const string& stage,const Network& c,
       <<s.within[0]<<','<<s.within[1]<<','<<s.cross[0]<<','<<s.cross[1]<<'\n';
 }
 
-struct Output { string summary, trace; };
+struct Output { string summary, trace, probes; };
 
 Output run(int seed,const Network& baseline,const Activity& pre,bool pooled,int pulses,int recovery,bool train) {
     Network c=baseline;
-    ostringstream results, trace;
+    ostringstream results, trace, probes;
+    probes<<setprecision(17);
     results<<setprecision(9);
     trace<<setprecision(8);
     mt19937 shuffle_rng(seed+3000000);
-    emit(results,seed,pooled,"baseline",c,pre,20,shuffle_rng);
+    emit(results,probes,seed,pooled,"baseline",c,pre,20,shuffle_rng);
     Activity tail;
     int total=pulses*c.cfg.interval+recovery;
     for(int sec=0;sec<total;sec++) {
@@ -414,8 +422,8 @@ Output run(int seed,const Network& baseline,const Activity& pre,bool pooled,int 
     c.graph.validate(c.ax,c.den);
     if(abs(anatomy(c.graph).degree*E-(2*K*E+c.graph.formed-c.graph.lost))>1.e-6)
         throw runtime_error("Contact counts do not balance");
-    emit(results,seed,pooled,"recovered",c,tail,20,shuffle_rng);
-    return {results.str(),trace.str()};
+    emit(results,probes,seed,pooled,"recovered",c,tail,20,shuffle_rng);
+    return {results.str(),trace.str(),probes.str()};
 }
 
 } // namespace recurrent
@@ -461,7 +469,8 @@ int main(int argc,char** argv) {
         cerr<<"Finished seed "<<seed<<'\n';
     }
     ofstream results(folder/"runs.csv"),trace(folder/"trace.csv"),config(folder/"config.txt");
-    if(!results || !trace || !config) throw runtime_error("Cannot write output");
+    ofstream probes(folder/"branch_probes.csv");
+    if(!results || !trace || !config || !probes) throw runtime_error("Cannot write output");
     config<<setprecision(12)<<"seeds="<<n<<" first_seed="<<first<<" pulses="<<pulses
           <<" excitatory="<<E<<" inhibitory="<<I<<" cohort="<<cohort<<" contacts_per_branch="<<K
           <<" protocol="<<protocol<<" recovery_s="<<recovery<<" dt_s="<<dt<<" cue_drive="<<p.dc
@@ -471,5 +480,6 @@ int main(int argc,char** argv) {
              "contacts_A,contacts_B,valid,probe_select,shuffle_probe,bg_probe,bg_shuffle_probe,"
              "recall_hz,shuffle_recall_hz,A_hz,B_hz,G_hz,I_hz,ca_mae,ca_mean,formed,lost,blocked,within_A,within_B,B_to_A,A_to_B\n";
     trace<<"seed,mode,time,cue,A_hz,B_hz,G_hz,I_hz,ca_mae,ca_mean,degree,density_ratio,separation,formed,lost\n";
-    for(auto& pair:outputs) for(auto& x:pair) { results<<x.summary; trace<<x.trace; }
+    probes<<"seed,mode,stage,neuron,group,d_A,d_B,shuffle_d_A,shuffle_d_B\n";
+    for(auto& pair:outputs) for(auto& x:pair) { results<<x.summary; trace<<x.trace; probes<<x.probes; }
 }

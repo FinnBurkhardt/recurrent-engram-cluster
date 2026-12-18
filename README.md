@@ -78,3 +78,15 @@ The default array requests four CPU threads, 4 GiB, and 45 minutes per shard, wi
 After completion, use `python3 cluster/sweep.py collect runs/campaign-01`. Each directory under `runs/campaign-01/collected/` contains a paired summary input, a time series and the model configuration. Copy that directory to your workstation for analysis if desired. Build logs and shard logs are under `runs/campaign-01/logs/`.
 
 Each prepared plan records the Git revision, source hashes and seed assignments. Completed shards contain a completion record with file checksums. Restarting a shard verifies and reuses a complete result, and collection rejects incomplete or duplicated seed summaries. Binaries, run outputs and Python caches are ignored by Git.
+
+## Signed branch preferences
+
+New runs write `branch_probes.csv` in each collected condition. Each row gives the signed branch 1 minus branch 2 output for A and B in one excitatory neuron, before and after the first fixed-connectivity branch shuffle. Outputs are averaged over the frozen probes. Both baseline and recovered checkpoints are included.
+
+Prepare a fresh run directory for the signed-probe campaign. After collection, run the analysis on a machine with NumPy, SciPy and Matplotlib installed.
+
+```bash
+python3 analysis/opposite_winners.py runs/campaign-signed/collected
+```
+
+The output `opposite_winners.csv` gives fractions and pointwise 95% confidence intervals across network seeds. Both cue differences must exceed the specified absolute threshold and have opposite signs. The denominator includes all excitatory neurons, including ties and weak responses. Default thresholds are 0, 0.001 and 0.005 in normalized branch-output units. Use repeatable `--threshold` arguments to specify alternatives. The table includes all four controller and placement combinations, the paired differences, and the difference between the two shuffle effects.
