@@ -203,3 +203,23 @@ equalized arrangement with its shuffle within the same seed and cell
 group. Use the same comparison for the opposite-winner fraction after
 recovery. Preferred-branch silencing costs and A-only-adjusted recall
 loss are recorded alongside these outcomes.
+
+## Pulse duration and spine homeostasis sweep
+
+`configs/timescale_phase.json` crosses six pulse durations, five spine
+gains, two branch competition strengths and two training orders at 25%
+overlap. Every condition has 96 s of total stimulation, half for each
+engram, and 672 s of scheduled pulse periods. Pulse periods scale with
+duration at a fixed duty cycle. Both orders have the same midpoint gap,
+post-training recovery, and checkpoints. The midpoint checkpoint in an
+alternating run follows exposure to both cues. A 1 s pulse uses the same
+window for its first and last winner, so its reversal statistic is zero
+by definition. For longer pulses, reversals compare the sign of the mean
+plateau-gate difference in the first and last second. The denominator
+includes shared neurons with an absolute gate difference above 0.001
+in both windows.
+
+After collection, make the per-seed summary with `analysis/sequential.py`.
+Pass the collected directory, summary CSV and output PDF path to
+`analysis/timescale_phase.py`. Use `--mode pooled` for pooled calcium.
+Each map displays the mean across seeds.

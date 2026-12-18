@@ -22,7 +22,7 @@ MODEL_ARGS = ("cue_drive", "width", "threshold", "plateau", "axon_gain", "spine_
 MECHANISM_DEFAULTS = dict(stabilization=0, stability_tau_s=30, spine_budget=0,
                           overlap_percent=0, inter_block_recovery_s=0, post_b_recovery_s=0)
 PLATEAU_DEFAULTS = dict(plateau_learning=0, heterosynaptic=0, branch_competition=0)
-SEQUENTIAL = ("sequential", "sequential_a_only", "sequential_rest")
+SEQUENTIAL = ("sequential", "sequential_a_only", "sequential_rest", "alternating_matched")
 
 
 def digest(path):

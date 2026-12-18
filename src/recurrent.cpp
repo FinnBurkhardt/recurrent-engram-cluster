@@ -599,20 +599,43 @@ Output run(int seed,const Network& baseline,const Activity& pre,bool pooled,int 
     int before_b=block+c.cfg.inter_block_recovery;
     int after_b=before_b+block+c.cfg.post_b_recovery;
     int total=after_b+recovery;
+    array<double,E> first_gate{}, last_gate{};
     for(int sec=0;sec<total;sec++) {
         int cue=-1;
-        if(c.cfg.sequential) {
-            if(protocol!="sequential_rest" && sec<block && sec%c.cfg.interval<c.cfg.pulse)
+        int elapsed=sec<block?sec:sec-before_b;
+        bool training=(sec<block || sec>=before_b) && elapsed<block;
+        if(c.cfg.sequential && training && elapsed%c.cfg.interval<c.cfg.pulse) {
+            if(protocol=="alternating_matched")
+                cue=((sec>=before_b?pulses/2:0)+elapsed/c.cfg.interval+seed)%2;
+            else if(protocol!="sequential_rest" && sec<block)
                 cue=0;
-            if(protocol=="sequential" && sec>=before_b && sec<before_b+block &&
-               (sec-before_b)%c.cfg.interval<c.cfg.pulse)
+            else if(protocol=="sequential" && sec>=before_b)
                 cue=1;
-        } else if(protocol=="train" && sec<2*block && sec%c.cfg.interval<c.cfg.pulse) {
+        } else if(!c.cfg.sequential && protocol=="train" && sec<2*block && sec%c.cfg.interval<c.cfg.pulse) {
             cue=(sec/c.cfg.interval+seed)%2;
         }
+        int phase=(c.cfg.sequential?elapsed:sec)%c.cfg.interval;
+        int one=0, samples=0, reversals=0, comparable=0;
+        if(phase==0) first_gate.fill(0.);
+        last_gate.fill(0.);
         for(int t=1;t<=ticks;t++) {
             c.step(cue);
-            if(t%update==0) c.remodel(pooled);
+            if(t%update!=0) continue;
+            if(c.cfg.extended_probes && cue>=0) for(int i=0;i<E;i++) {
+                if(c.cfg.group(i)!=3) continue;
+                double left=c.plateau_gate(c.v[2*i]), right=c.plateau_gate(c.v[2*i+1]);
+                one+=(left>.5)!=(right>.5);
+                ++samples;
+                if(phase==0) first_gate[i]+=left-right;
+                if(phase==c.cfg.pulse-1) last_gate[i]+=left-right;
+            }
+            c.remodel(pooled);
+        }
+        if(samples && phase==c.cfg.pulse-1) for(int i=0;i<E;i++) {
+            double minimum=.001*(ticks/update);
+            if(abs(first_gate[i])<=minimum || abs(last_gate[i])<=minimum) continue;
+            ++comparable;
+            reversals+=first_gate[i]*last_gate[i]<0;
         }
         Activity s;
         s.add(c);
@@ -629,7 +652,9 @@ Output run(int seed,const Network& baseline,const Activity& pre,bool pooled,int 
         trace<<seed<<','<<(pooled?"pooled":"local")<<','<<sec+1<<','<<cue;
         for(double r:s.rates) trace<<','<<r;
         trace<<','<<s.irate<<','<<s.ca_error<<','<<s.mean_ca<<','<<structure.degree<<','
-             <<structure.density<<','<<structure.sep<<','<<c.graph.formed<<','<<c.graph.lost<<'\n';
+             <<structure.density<<','<<structure.sep<<','<<c.graph.formed<<','<<c.graph.lost;
+        if(c.cfg.extended_probes) trace<<','<<one<<','<<samples<<','<<reversals<<','<<comparable;
+        trace<<'\n';
     }
     c.graph.validate(c.ax,c.den);
     if(abs(anatomy(c.graph,c.cfg).degree*E-(2*K*E+c.graph.formed-c.graph.lost))>1.e-6)
@@ -660,7 +685,7 @@ int main(int argc,char** argv) {
     }
     if(argc>=16) p.dendritic_cue=stod(argv[15]);
     string protocol=argc>=17?argv[16]:"train";
-    p.sequential=protocol=="sequential" || protocol=="sequential_a_only" || protocol=="sequential_rest";
+    p.sequential=protocol=="sequential" || protocol=="sequential_a_only" || protocol=="sequential_rest" || protocol=="alternating_matched";
     if(!p.sequential && protocol!="train" && protocol!="rest") return 1;
     int overlap_percent=0;
     if(argc>=23) {
@@ -731,7 +756,9 @@ int main(int argc,char** argv) {
                  "equalized_recall_A_hz,equalized_recall_B_hz,equalized_shuffle_recall_A_hz,"
                  "equalized_shuffle_recall_B_hz,preferred_silencing_cost_A_hz,preferred_silencing_cost_B_hz";
     results<<'\n';
-    trace<<"seed,mode,time,cue,A_hz,B_hz,G_hz,I_hz,ca_mae,ca_mean,degree,density_ratio,separation,formed,lost\n";
+    trace<<"seed,mode,time,cue,A_hz,B_hz,G_hz,I_hz,ca_mae,ca_mean,degree,density_ratio,separation,formed,lost";
+    if(p.extended_probes) trace<<",one_plateau,plateau_samples,reversals,comparable_winners";
+    trace<<'\n';
     probes<<"seed,mode,stage,neuron,group,d_A,d_B,shuffle_d_A,shuffle_d_B,"
             "n_branch_1,n_branch_2,equalized_d_A,equalized_d_B,"
             "equalized_shuffle_d_A,equalized_shuffle_d_B";

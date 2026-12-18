@@ -81,7 +81,7 @@ def main():
     if args.threshold < 0:
         parser.error("threshold must be nonnegative")
     conditions = json.loads((args.collected/"plan.json").read_text())["conditions"]
-    conditions = [c for c in conditions if c["protocol"].startswith("sequential")]
+    conditions = [c for c in conditions if c["protocol"].startswith("sequential") or c["protocol"] == "alternating_matched"]
     summaries = {
         c["name"]: {(int(r["seed"]), r["mode"], r["stage"]): r
                     for r in read_rows(args.collected/c["name"]/"runs.csv")}
